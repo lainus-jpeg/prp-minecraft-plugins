@@ -1,0 +1,22 @@
+
+{
+  "schemaVersion": 1,
+  "id": "gamingsecurityserverlab",
+  "version": "1.0.0",
+  "name": "Gaming Security Server Lab",
+  "description": "Controlled Minecraft server security research.",
+  "authors": [
+    "PRP Security Lab"
+  ],
+  "environment": "server",
+  "entrypoints": {
+    "server": [
+      "com.prp.securityserver.GamingSecurityServerLab"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "~26.3",
+    "java": ">=25"
+  }
+}
